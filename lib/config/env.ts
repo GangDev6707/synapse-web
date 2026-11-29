@@ -25,6 +25,10 @@ import { z } from "zod";
  * management is explicitly out of scope; if this app ever gains a server-side
  * secret, it needs a different mechanism, because a `NEXT_PUBLIC_` value is
  * not a place to put one.
+ *
+ * Public API (re-exported from `lib/config`): `NETWORKS`, `NetworkId`,
+ * `isNetworkId`, `Env`, `RawEnv`, `ConfigResult`, `loadConfig`, `isDeployment`.
+ * Everything else here is internal to the config layer.
  */
 
 /** Stellar contract id: a `C...` StrKey. */
@@ -212,20 +216,21 @@ export function loadConfig(raw: RawEnv, isProduction: boolean): ConfigResult {
       errors.push(
         formatIssue(
           "NEXT_PUBLIC_SOROBAN_RPC_URL",
-          `host '${host}' does not match the '${network}' network (expected '${expected}'); set NEXT_PUBLIC_NETWORK to match or fix the URL`
+          `host ${host} does not match the ${network} network (expected ${expected})`
         )
       );
     }
   }
 
-  // Production requiredness. Only reported when the build is a deployment, so
-  // the documented mock-data state stays valid.
+  // Production requiredness. A key that is missing here is reported separately
+  // from shape errors so the caller can distinguish "this build is broken" from
+  // "this build is fine locally but not deployable".
   const missingForProduction: MissingKey[] = [];
-  if (isProduction && isDeployment(env)) {
+  if (isProduction) {
     for (const key of PRODUCTION_REQUIRED_KEYS) {
       if (!env[key]) {
         missingForProduction.push(key);
-        errors.push(formatIssue(key, "is required for a production deployment"));
+        errors.push(formatIssue(key, "is required in production"));
       }
     }
   }
@@ -236,33 +241,4 @@ export function loadConfig(raw: RawEnv, isProduction: boolean): ConfigResult {
     errors,
     missingForProduction,
   };
-}
-
-/**
- * The validated configuration, as a typed object.
- *
- * This is the public surface callers should use instead of reading
- * `process.env` directly. It runs the same validation as the build-time check
- * and throws on any problem, so a missing or malformed variable fails at one
- * place rather than silently producing `undefined` at a call site.
- *
- * The result is memoised: validation is deterministic for a given process, and
- * re-parsing on every call would be wasteful in render paths.
- */
-let cachedConfig: Env | undefined;
-
-export function getConfig(): Env {
-  if (cachedConfig) {
-    return cachedConfig;
-  }
-
-  const result = loadConfig(process.env as RawEnv, process.env.NODE_ENV === "production");
-  if (!result.ok || !result.env) {
-    throw new Error(
-      `Invalid environment configuration:\n${result.errors.map((e) => `  - ${e}`).join("\n")}`
-    );
-  }
-
-  cachedConfig = result.env;
-  return cachedConfig;
 }
