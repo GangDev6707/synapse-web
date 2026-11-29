@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { withRateLimit } from "./rateLimiter";
+"use client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { scValToNative } from "@stellar/stellar-sdk";
+import { useSoroban, useSorobanEvents } from "./SorobanProvider";
+import { simulateContractCall, stringArg } from "./contract";
+import {
+  mergeTransactionEvents,
+  nativeToTransaction,
+  PLACEHOLDER_MARKER,
+} from "./transactionMerge";
+import { useWallet } from "@/lib/wallet/WalletProvider";
+import { toast } from "@/lib/toast/toastQueue";
+import type { Transaction } from "@/lib/types";
 
-export interface LiveTransaction {
-  hash: string;
-  ledger: number;
-  createdAt: string;
-  status: "success" | "failed" | "pending";
-  sourceAccount?: string;
-}
+const RPC_URL = process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ?? "https://soroban-testnet.stellar.org";
+const RATE_LIMIT_PATTERN = /rate.?limit|429|too many requests/i;
+const RATE_LIMIT_TOAST_WINDOW_MS = 30_000;
 
 export interface UseLiveTransactionsOptions {
   /** Polling interval in milliseconds. Defaults to 5000. */
@@ -32,18 +39,35 @@ export interface UseLiveTransactionsResult {
  * === "hidden"`) and resumes automatically when the tab becomes visible again.
  * The last known transactions are preserved across pause/resume cycles.
  */
-export function useLiveTransactions(
-  options: UseLiveTransactionsOptions = {}
-): UseLiveTransactionsResult {
-  const { intervalMs = 5000, limit = 25, enabled = true } = options;
+export interface LiveTransactionsResult {
+  transactions: Transaction[];
+  /** Set when a fetch failed and polling was halted; null while healthy. */
+  fetchError: string | null;
+  /** Resets the error state and re-enables enrichment fetches. */
+  resetError: () => void;
+}
 
-  const [transactions, setTransactions] = useState<LiveTransaction[]>([]);
-  const [loading, setLoading] = useState<boolean>(enabled);
-  const [error, setError] = useState<Error | null>(null);
+export function useLiveTransactions(): LiveTransactionsResult {
+  const events = useSorobanEvents();
+  const { contractId } = useSoroban();
+  const { address } = useWallet();
+  const [enriched, setEnriched] = useState<Record<string, Transaction>>({});
+  const fetchedIds = useRef<Set<string>>(new Set());
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
-  // Keep the latest fetch implementation in a ref so the interval callback
-  // always sees fresh options without re-creating the timer on every render.
-  const fetchRef = useRef<() => Promise<void>>(async () => {});
+  // Clear enriched state, error and fetched tracker whenever contractId changes
+  useEffect(() => {
+    setEnriched({});
+    fetchedIds.current.clear();
+    setFetchError(null);
+  }, [contractId]);
+
+  const resetError = useCallback(() => {
+    setFetchError(null);
+    fetchedIds.current.clear();
+  }, []);
+
+  const baseline = useMemo(() => mergeTransactionEvents(events), [events]);
 
   const fetchTransactions = useCallback(async () => {
     try {
@@ -71,59 +95,28 @@ export function useLiveTransactions(
   }, []);
 
   useEffect(() => {
-    if (!enabled) {
-      return;
+    if (!address || !contractId || paused || fetchError) return;
+
+    const toFetch = baseline.filter(
+      (tx) => tx.asset === PLACEHOLDER_MARKER && !fetchedIds.current.has(tx.id)
+    );
+    if (toFetch.length === 0) return;
+
+    for (const tx of toFetch) {
+      fetchedIds.current.add(tx.id);
+      simulateContractCall(RPC_URL, contractId, address, "get_transaction", [stringArg(tx.id)])
+        .then((simulated) => {
+          if (!simulated.result) return;
+          const native = scValToNative(simulated.result.retval);
+          setEnriched((prev) => ({ ...prev, [tx.id]: nativeToTransaction(tx.id, native, tx) }));
+        })
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          setFetchError(message);
+        });
     }
+  }, [baseline, address, contractId, paused, pollDelay, fetchError]);
 
-    let timer: ReturnType<typeof setInterval> | null = null;
-
-    const isHidden = () =>
-      typeof document !== "undefined" && document.visibilityState === "hidden";
-
-    const start = () => {
-      if (timer !== null) {
-        return;
-      }
-      timer = setInterval(() => {
-        void fetchRef.current();
-      }, intervalMs);
-    };
-
-    const stop = () => {
-      if (timer !== null) {
-        clearInterval(timer);
-        timer = null;
-      }
-    };
-
-    const handleVisibilityChange = () => {
-      if (isHidden()) {
-        stop();
-      } else {
-        // Resume polling and immediately refresh so the UI catches up on any
-        // transactions that arrived while the tab was hidden.
-        start();
-        void fetchRef.current();
-      }
-    };
-
-    // Initial fetch + start polling only when the tab is visible.
-    void fetchRef.current();
-    if (!isHidden()) {
-      start();
-    }
-
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", handleVisibilityChange);
-    }
-
-    return () => {
-      stop();
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-      }
-    };
-  }, [enabled, intervalMs]);
-
-  return { transactions, loading, error, refresh };
+  const transactions = useMemo(() => baseline.map((tx) => enriched[tx.id] ?? tx), [baseline, enriched]);
+  return { transactions, fetchError, resetError };
 }
