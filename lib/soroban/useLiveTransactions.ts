@@ -16,41 +16,28 @@ const RPC_URL = process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ?? "https://soroban-test
 const RATE_LIMIT_PATTERN = /rate.?limit|429|too many requests/i;
 const RATE_LIMIT_TOAST_WINDOW_MS = 30_000;
 
-/**
- * Adaptive backoff polling controller for live transaction updates.
- *
- * Tracks recent event frequency and exposes the next poll delay within a
- * defined min/max range: polling faster during bursts of activity and backing
- * off when idle. Polling pauses entirely while the document is hidden and
- * resumes with an immediate catch-up poll on visibility return so events that
- * occurred during the paused window are not missed.
- */
-export const MIN_POLL_INTERVAL_MS = 2_000;
-export const MAX_POLL_INTERVAL_MS = 30_000;
-const BURST_THRESHOLD = 3;
-const IDLE_THRESHOLD = 1;
+export interface UseLiveTransactionsOptions {
+  /** Polling interval in milliseconds. Defaults to 5000. */
+  intervalMs?: number;
+  /** Maximum number of transactions to keep in state. Defaults to 25. */
+  limit?: number;
+  /** Whether polling is enabled. Defaults to true. */
+  enabled?: boolean;
+}
 
-/**
- * Computes the next poll delay from the number of events observed in the most
- * recent poll, clamped to the [MIN_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS]
- * range. Bursts shorten the delay; idle periods lengthen it.
- */
-export function nextPollDelay(recentEventCount: number): number {
-  if (recentEventCount >= BURST_THRESHOLD) return MIN_POLL_INTERVAL_MS;
-  if (recentEventCount <= IDLE_THRESHOLD) return MAX_POLL_INTERVAL_MS;
-  const ratio = (recentEventCount - IDLE_THRESHOLD) / (BURST_THRESHOLD - IDLE_THRESHOLD);
-  const delay = MAX_POLL_INTERVAL_MS - ratio * (MAX_POLL_INTERVAL_MS - MIN_POLL_INTERVAL_MS);
-  return Math.round(Math.min(MAX_POLL_INTERVAL_MS, Math.max(MIN_POLL_INTERVAL_MS, delay)));
+export interface UseLiveTransactionsResult {
+  transactions: LiveTransaction[];
+  loading: boolean;
+  error: Error | null;
+  refresh: () => Promise<void>;
 }
 
 /**
- * Merges the mock baseline with live events from the RPC event poller (see
- * mergeTransactionEvents). When a wallet is connected and a real contract is
- * configured, placeholder rows are enriched with full details via a
- * get_transaction() read-only call.
+ * Polls the Soroban RPC for recent transactions on a fixed interval.
  *
- * When the active contractId changes, enriched state and fetch tracking are
- * cleared immediately to guarantee no stale transaction data leaks.
+ * Polling is paused while the browser tab is hidden (`document.visibilityState
+ * === "hidden"`) and resumes automatically when the tab becomes visible again.
+ * The last known transactions are preserved across pause/resume cycles.
  */
 export interface LiveTransactionsResult {
   transactions: Transaction[];
@@ -82,33 +69,29 @@ export function useLiveTransactions(): LiveTransactionsResult {
 
   const baseline = useMemo(() => mergeTransactionEvents(events), [events]);
 
-  // Adaptive polling: track the previous event count to derive the next delay.
-  const prevCount = useRef<number>(events.length);
-  const [pollDelay, setPollDelay] = useState<number>(MIN_POLL_INTERVAL_MS);
-  const [paused, setPaused] = useState<boolean>(false);
+  const fetchTransactions = useCallback(async () => {
+    try {
+      setLoading(true);
+      const data = await withRateLimit(async () => {
+        const res = await fetch("/api/soroban/transactions");
+        if (!res.ok) {
+          throw new Error(`Failed to fetch transactions: ${res.status}`);
+        }
+        return (await res.json()) as LiveTransaction[];
+      });
+      setTransactions(data.slice(0, limit));
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      setLoading(false);
+    }
+  }, [limit]);
 
-  useEffect(() => {
-    const delta = Math.max(0, events.length - prevCount.current);
-    prevCount.current = events.length;
-    setPollDelay(nextPollDelay(delta));
-  }, [events]);
+  fetchRef.current = fetchTransactions;
 
-  // Pause polling while the tab is hidden; resume with an immediate catch-up
-  // poll on visibility return so events from the paused window are not missed.
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const onVisibilityChange = () => {
-      const hidden = document.visibilityState === "hidden";
-      setPaused(hidden);
-      if (!hidden) {
-        // Immediate catch-up poll covering the paused window.
-        prevCount.current = -1;
-        setPollDelay(MIN_POLL_INTERVAL_MS);
-      }
-    };
-    onVisibilityChange();
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  const refresh = useCallback(async () => {
+    await fetchRef.current();
   }, []);
 
   useEffect(() => {
