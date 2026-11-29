@@ -81,8 +81,10 @@ export function reportWebVital(metric: {
 }
 
 type TelemetryProvider = (error: unknown, context: Record<string, unknown>) => void;
+type MetricProvider = (name: TelemetryMetricName, context: Record<string, unknown>) => void;
 
 let provider: TelemetryProvider | null = null;
+let metricProvider: MetricProvider | null = null;
 
 function isSensitiveKey(key: string): boolean {
   const lower = key.toLowerCase();
@@ -185,4 +187,8 @@ export function reportError(
   } catch (err) {
     surfaceTransportFailure(err);
   }
+}
+
+function getMetricProvider(): MetricProvider | null {
+  return metricProvider;
 }

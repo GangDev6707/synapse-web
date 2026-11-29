@@ -32,3 +32,13 @@ export function selectContract<T extends SelectableContract>(
 
   return { status: "missing", storedId };
 }
+
+export function resolveContractSelection(
+  contracts: DeployedContract[],
+  storedId: string | undefined,
+): ContractSelectionResult {
+  if (!storedId) return { status: "none" };
+  const contract = contracts.find((c) => c.id === storedId);
+  if (!contract) return { status: "unknown", id: storedId };
+  return { status: "selected", contract };
+}
