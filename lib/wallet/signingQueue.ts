@@ -1,7 +1,17 @@
 import { StellarWalletsKit } from "./kit";
 
 export type SigningRequestStatus =
-  "pending" | "signing" | "signed" | "cancelled" | "stale" | "failed";
+  "pending" | "signing" | "signed" | "cancelled" | "stale" | "failed" | "expired";
+
+/** Rejection reason for a request whose wallet session expired mid-queue. */
+export class SigningSessionExpiredError extends Error {
+  constructor(message = "Wallet session expired. Reconnect your wallet and try again.") {
+    super(message);
+    this.name = "SigningSessionExpiredError";
+  }
+}
+
+const SESSION_EXPIRED_PATTERN = /session (has )?expired|session.*disconnected|relay (disconnected|closed)/i;
 
 export interface SigningRequest<T = string> {
   id: string;
@@ -56,6 +66,7 @@ class SigningQueue {
         i.status === "signed" ||
         i.status === "stale" ||
         i.status === "failed" ||
+        i.status === "expired" ||
         i.status === "cancelled"
     ).length;
     return {
