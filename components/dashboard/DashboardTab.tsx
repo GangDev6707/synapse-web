@@ -1,45 +1,38 @@
 "use client";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { StatCards } from "./StatCards";
 import { Pipeline } from "./Pipeline";
-import HealthWidget from "./HealthWidget";
 import { ContractInfoPanel } from "./ContractInfoPanel";
 import { RecentTxTable } from "./RecentTxTable";
+import HealthWidget from "./HealthWidget";
 import { TxDetailModal } from "@/components/transactions/TxDetailModal";
 import { useLiveTransactions } from "@/lib/soroban/useLiveTransactions";
 import { useLiveContractInfo } from "@/lib/soroban/useLiveContractInfo";
 import type { Transaction } from "@/lib/types";
+import { AMBER } from "@/lib/constants";
 import {
   DASHBOARD_WIDGET_LABELS,
   loadDashboardLayout,
   moveWidget,
   resetDashboardLayout,
-  saveDashboardLayout,
   toggleWidgetVisibility,
-  type DashboardLayoutPreferences,
+  saveDashboardLayout,
+  type DashboardLayout,
   type DashboardWidgetId,
 } from "@/lib/dashboard/layoutPreferences";
 
-export type DashboardLayout = DashboardLayoutPreferences;
-
-export interface DashboardTabProps {
+interface DashboardTabProps {
   loading?: boolean;
   error?: string;
 }
 
 export function DashboardTab({ loading = false, error }: DashboardTabProps = {}) {
   const [selected, setSelected] = useState<Transaction | null>(null);
-  const [layout, setLayout] = useState<DashboardLayoutPreferences>(() => loadDashboardLayout());
+  const [layout, setLayout] = useState<DashboardLayout>(() => loadDashboardLayout());
   const [draggingId, setDraggingId] = useState<DashboardWidgetId | null>(null);
   const [dragOverId, setDragOverId] = useState<DashboardWidgetId | null>(null);
   const txs = useLiveTransactions();
   const contractInfo = useLiveContractInfo();
-
-  if (loading) return <p role="status">Loading dashboard…</p>;
-  if (error) return <p role="alert">Unable to load dashboard: {error}</p>;
-  if (txs.length === 0 && !contractInfo) {
-    return <p data-testid="empty-dashboard">No dashboard activity is available yet.</p>;
-  }
 
   useEffect(() => {
     saveDashboardLayout(layout);
@@ -68,10 +61,7 @@ export function DashboardTab({ loading = false, error }: DashboardTabProps = {})
   }, []);
 
   const toggleVisibility = useCallback((id: DashboardWidgetId) => {
-    setLayout((prev) => ({
-      ...prev,
-      hidden: toggleWidgetVisibility(prev.hidden, id),
-    }));
+    setLayout((prev) => ({ ...prev, hidden: toggleWidgetVisibility(prev.hidden, id) }));
   }, []);
 
   const handleReset = useCallback(() => {
@@ -89,16 +79,17 @@ export function DashboardTab({ loading = false, error }: DashboardTabProps = {})
     [txs, contractInfo]
   );
 
+  if (loading) return <p role="status">Loading dashboard…</p>;
+  if (error) return <p role="alert">Unable to load dashboard: {error}</p>;
+  if (txs.length === 0 && !contractInfo) {
+    return <p>No dashboard activity is available yet.</p>;
+  }
+
   return (
-    <div
-      style={{ display: "flex", flexDirection: "column", gap: 12 }}
-      className="animate-fade-in"
-      data-testid="dashboard-tab"
-    >
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }} className="animate-fade-in">
       {selected && <TxDetailModal tx={selected} onClose={() => setSelected(null)} />}
       <div
         className="dashboard-layout-controls"
-        data-testid="dashboard-layout-controls"
         style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}
       >
         {layout.order.map((id, index) => (
@@ -130,7 +121,7 @@ export function DashboardTab({ loading = false, error }: DashboardTabProps = {})
             </button>
           </span>
         ))}
-        <button type="button" onClick={handleReset} data-testid="reset-layout-button">
+        <button type="button" onClick={handleReset}>
           Reset to default
         </button>
       </div>
@@ -144,7 +135,6 @@ export function DashboardTab({ loading = false, error }: DashboardTabProps = {})
         return (
           <div
             key={id}
-            data-testid={`widget-container-${id}`}
             draggable
             onDragStart={(event) => {
               setDraggingId(id);
@@ -189,5 +179,3 @@ export function DashboardTab({ loading = false, error }: DashboardTabProps = {})
     </div>
   );
 }
-
-export default DashboardTab;

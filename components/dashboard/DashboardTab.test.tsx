@@ -1,183 +1,112 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardTab } from "./DashboardTab";
-import type { Transaction, ContractInfo } from "@/lib/types";
+import { DASHBOARD_LAYOUT_STORAGE_KEY } from "@/lib/dashboard/layoutPreferences";
 
-// Mock data
-const mockTransactions: Transaction[] = [
-  {
-    tx_id: "tx-test-001",
-    status: "COMPLETED",
-    callback_url: "https://example.com/callback",
-    created_at: 1729000000,
-    updated_at: 1729000100,
-    ledger: 12345,
-    source: "GBEXAMPLESOURCEADDRESS1234567890",
-    data: "test payload",
-  },
-  {
-    tx_id: "tx-test-002",
-    status: "PROCESSING",
-    callback_url: "https://example.com/callback-2",
-    created_at: 1729000200,
-    updated_at: 1729000300,
-    ledger: 12346,
-    source: "GBEXAMPLESOURCEADDRESS0987654321",
-    data: "second payload",
-  },
-];
+const live = { txs: [] as { id: string }[], info: null as unknown };
+vi.mock("@/lib/soroban/useLiveTransactions", () => ({ useLiveTransactions: () => live.txs }));
+vi.mock("@/lib/soroban/useLiveContractInfo", () => ({ useLiveContractInfo: () => live.info }));
 
-const mockContractInfo: ContractInfo = {
-  address: "CAEXAMPLECONTRACTADDRESS1234567890",
-  network: "testnet",
-  version: "0.1.0",
-  balance: "100.50 XLM",
-  admin: "GBADMINADDRESS1234567890",
-  sequence: 42,
-};
-
-let mockTxsReturn: Transaction[] = mockTransactions;
-let mockContractReturn: ContractInfo | null = mockContractInfo;
-
-vi.mock("@/lib/soroban/useLiveTransactions", () => ({
-  useLiveTransactions: () => mockTxsReturn,
+// Child widgets have their own tests; stub them so this suite covers DashboardTab's own behaviour.
+vi.mock("./StatCards", () => ({ StatCards: () => <div>stat-cards</div> }));
+vi.mock("./Pipeline", () => ({ Pipeline: () => <div>pipeline</div> }));
+vi.mock("./HealthWidget", () => ({ default: () => <div>health</div> }));
+vi.mock("./ContractInfoPanel", () => ({ ContractInfoPanel: () => <div>contract-info</div> }));
+vi.mock("./RecentTxTable", () => ({
+  RecentTxTable: ({ txs, onSelect }: { txs: { id: string }[]; onSelect: (t: { id: string }) => void }) => (
+    <button onClick={() => onSelect(txs[0]!)}>recent-tx</button>
+  ),
+}));
+vi.mock("@/components/transactions/TxDetailModal", () => ({
+  TxDetailModal: ({ tx, onClose }: { tx: { id: string }; onClose: () => void }) => (
+    <div role="dialog">
+      detail {tx.id}
+      <button onClick={onClose}>close</button>
+    </div>
+  ),
 }));
 
-vi.mock("@/lib/soroban/useLiveContractInfo", () => ({
-  useLiveContractInfo: () => mockContractReturn,
-}));
+const widgetOrder = () =>
+  screen.getAllByLabelText(/ widget$/).map((el) => el.getAttribute("aria-label"));
 
-// Mock wallet provider used by child components
-vi.mock("@/lib/wallet/WalletProvider", () => ({
-  useWallet: () => ({
-    account: "GBEXAMPLEACCOUNT123",
-    connected: true,
-  }),
-}));
-
-vi.mock("@/components/ui/Toast", () => ({
-  useToast: () => ({ addToast: vi.fn(), showToast: vi.fn() }),
-  ToastProvider: ({ children }: any) => <>{children}</>,
-}));
-
-describe("DashboardTab Component (#300)", () => {
+describe("DashboardTab", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    window.localStorage.clear();
-    mockTxsReturn = mockTransactions;
-    mockContractReturn = mockContractInfo;
+    localStorage.clear();
+    live.txs = [{ id: "tx-1" }];
+    live.info = { version: "1" };
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
+  it("shows the loading state", () => {
+    render(<DashboardTab loading />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading dashboard…");
   });
 
-  describe("Loading, error, and empty states", () => {
-    it("renders loading message with role=status when loading=true", () => {
-      render(<DashboardTab loading={true} />);
-      const status = screen.getByRole("status");
-      expect(status).toBeInTheDocument();
-      expect(status).toHaveTextContent("Loading dashboard…");
-    });
-
-    it("renders error alert with role=alert when error message is supplied", () => {
-      render(<DashboardTab error="Network RPC unreachable" />);
-      const alert = screen.getByRole("alert");
-      expect(alert).toBeInTheDocument();
-      expect(alert).toHaveTextContent("Unable to load dashboard: Network RPC unreachable");
-    });
-
-    it("renders empty state when no transactions and no contract info exist", () => {
-      mockTxsReturn = [];
-      mockContractReturn = null;
-
-      render(<DashboardTab />);
-      expect(screen.getByTestId("empty-dashboard")).toHaveTextContent(
-        "No dashboard activity is available yet."
-      );
-    });
+  it("shows the error state", () => {
+    render(<DashboardTab error="boom" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Unable to load dashboard: boom");
   });
 
-  describe("Layout controls & widget toggles", () => {
-    it("renders layout controls with widget toggle checkboxes and move buttons", () => {
-      render(<DashboardTab />);
-      expect(screen.getByTestId("dashboard-layout-controls")).toBeInTheDocument();
-      expect(
-        screen.getByRole("checkbox", { name: /Toggle Stat Cards visibility/i })
-      ).toBeChecked();
-      expect(
-        screen.getByRole("checkbox", { name: /Toggle Pipeline visibility/i })
-      ).toBeChecked();
-      expect(
-        screen.getByRole("checkbox", { name: /Toggle Platform Health visibility/i })
-      ).toBeChecked();
-      expect(
-        screen.getByRole("checkbox", { name: /Toggle Contract Info visibility/i })
-      ).toBeChecked();
-      expect(
-        screen.getByRole("checkbox", { name: /Toggle Recent Transactions visibility/i })
-      ).toBeChecked();
-      expect(screen.getByTestId("reset-layout-button")).toBeInTheDocument();
-    });
-
-    it("toggles widget visibility when checkbox is clicked", () => {
-      render(<DashboardTab />);
-
-      expect(screen.getByTestId("widget-container-statCards")).toBeInTheDocument();
-
-      const statCardsCheckbox = screen.getByRole("checkbox", {
-        name: /Toggle Stat Cards visibility/i,
-      });
-      fireEvent.click(statCardsCheckbox);
-
-      expect(statCardsCheckbox).not.toBeChecked();
-      expect(screen.queryByTestId("widget-container-statCards")).not.toBeInTheDocument();
-
-      // Toggle back on
-      fireEvent.click(statCardsCheckbox);
-      expect(statCardsCheckbox).toBeChecked();
-      expect(screen.getByTestId("widget-container-statCards")).toBeInTheDocument();
-    });
-
-    it("reorders widgets using arrow buttons", () => {
-      render(<DashboardTab />);
-
-      const moveDownButtons = screen.getAllByRole("button", { name: /Move .* down/i });
-      expect(moveDownButtons.length).toBeGreaterThan(0);
-
-      // Move top widget down
-      fireEvent.click(moveDownButtons[0]!);
-
-      // Reset layout button resets order
-      const resetBtn = screen.getByTestId("reset-layout-button");
-      fireEvent.click(resetBtn);
-      expect(screen.getByTestId("widget-container-statCards")).toBeInTheDocument();
-    });
+  it("shows the empty state when there is no activity and no contract info", () => {
+    live.txs = [];
+    live.info = null;
+    render(<DashboardTab />);
+    expect(screen.getByText("No dashboard activity is available yet.")).toBeInTheDocument();
   });
 
-  describe("Drag and drop & transaction selection", () => {
-    it("handles drag and drop events on widget container", () => {
-      render(<DashboardTab />);
+  it("can go from loading to loaded without breaking hook order", () => {
+    const { rerender } = render(<DashboardTab loading />);
+    rerender(<DashboardTab />);
+    expect(screen.getByText("stat-cards")).toBeInTheDocument();
+  });
 
-      const statCardContainer = screen.getByTestId("widget-container-statCards");
-      const pipelineContainer = screen.getByTestId("widget-container-pipeline");
+  it("renders every widget in the default order", () => {
+    render(<DashboardTab />);
+    expect(widgetOrder()).toEqual([
+      "Stat Cards widget",
+      "Pipeline widget",
+      "Platform Health widget",
+      "Contract Info widget",
+      "Recent Transactions widget",
+    ]);
+  });
 
-      const dataTransfer = {
-        effectAllowed: "",
-        dropEffect: "",
-        setData: vi.fn(),
-        getData: vi.fn().mockReturnValue("statCards"),
-      };
+  it("hides and re-shows a widget and persists the choice", () => {
+    render(<DashboardTab />);
+    const toggle = screen.getByLabelText("Toggle Pipeline visibility");
+    fireEvent.click(toggle);
+    expect(screen.queryByText("pipeline")).not.toBeInTheDocument();
+    expect(localStorage.getItem(DASHBOARD_LAYOUT_STORAGE_KEY)).toContain("pipeline");
+    fireEvent.click(toggle);
+    expect(screen.getByText("pipeline")).toBeInTheDocument();
+  });
 
-      fireEvent.dragStart(statCardContainer, { dataTransfer });
-      expect(dataTransfer.setData).toHaveBeenCalledWith("text/plain", "statCards");
+  it("reorders with the move buttons, disables them at the edges, and resets", () => {
+    render(<DashboardTab />);
+    expect(screen.getByLabelText("Move Stat Cards up")).toBeDisabled();
+    expect(screen.getByLabelText("Move Recent Transactions down")).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Move Stat Cards down"));
+    expect(widgetOrder().slice(0, 2)).toEqual(["Pipeline widget", "Stat Cards widget"]);
+    fireEvent.click(screen.getByText("Reset to default"));
+    expect(widgetOrder()[0]).toBe("Stat Cards widget");
+  });
 
-      fireEvent.dragOver(pipelineContainer, { dataTransfer });
-      fireEvent.drop(pipelineContainer, { dataTransfer });
-      fireEvent.dragEnd(statCardContainer);
+  it("reorders by drag and drop", () => {
+    render(<DashboardTab />);
+    const [first, , third] = screen.getAllByLabelText(/ widget$/);
+    const dataTransfer = { setData: vi.fn(), getData: vi.fn(), effectAllowed: "", dropEffect: "" };
+    fireEvent.dragStart(first!, { dataTransfer });
+    fireEvent.dragOver(third!, { dataTransfer });
+    fireEvent.drop(third!, { dataTransfer });
+    expect(widgetOrder()[2]).toBe("Stat Cards widget");
+  });
 
-      expect(screen.getByTestId("widget-container-pipeline")).toBeInTheDocument();
-    });
+  it("opens and closes the transaction detail modal", () => {
+    render(<DashboardTab />);
+    fireEvent.click(screen.getByText("recent-tx"));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("detail tx-1");
+    fireEvent.click(within(dialog).getByText("close"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
