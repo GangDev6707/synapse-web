@@ -84,6 +84,34 @@ function isAbsoluteHttpUrl(value: unknown): value is string {
   }
 }
 
+/**
+ * Whether a raw env value is actually set.
+ *
+ * `process.env.X !== undefined` is not enough: an env var set to `""` (or to
+ * whitespace) is present but carries no value, and treating it as set lets the
+ * app boot with an empty RPC URL instead of failing fast. Empty and
+ * whitespace-only strings are therefore treated as missing.
+ */
+function isSet(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+/**
+ * Normalises a raw env object before validation: empty or whitespace-only
+ * values are dropped so that required keys are reported as missing and
+ * optional keys fall back to their defaults.
+ */
+function normalizeRaw(raw: RawEnv): RawEnv {
+  const source = (raw ?? {}) as Record<string, unknown>;
+  const normalized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (isSet(value)) {
+      normalized[key] = value;
+    }
+  }
+  return normalized as RawEnv;
+}
+
 const envSchema = z.object({
   /** Which Stellar network this build targets. Defaults to testnet. */
   NEXT_PUBLIC_NETWORK: z.enum(["testnet", "futurenet", "local"]).default("testnet"),
@@ -187,7 +215,8 @@ function formatIssue(path: string, message: string): string {
  * deliberately malformed fixtures without mutating global state.
  */
 export function loadConfig(raw: RawEnv, isProduction: boolean): ConfigResult {
-  const parsed = envSchema.safeParse(raw ?? {});
+  const normalized = normalizeRaw(raw);
+  const parsed = envSchema.safeParse(normalized);
   const errors: string[] = [];
 
   if (!parsed.success) {
@@ -198,7 +227,7 @@ export function loadConfig(raw: RawEnv, isProduction: boolean): ConfigResult {
   // run reports every problem rather than forcing a fix-and-rerun cycle per
   // error. The raw values are used as a best effort: a field that already failed
   // shape validation is reported above, and must not also throw here.
-  const env = (parsed.success ? parsed.data : (raw ?? {})) as Env;
+  const env = (parsed.success ? parsed.data : normalized) as Env;
 
   // An explicit RPC URL has to agree with the declared network. Pointing
   // futurenet at the testnet RPC is exactly the silent misconfiguration this

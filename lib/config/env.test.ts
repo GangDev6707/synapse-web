@@ -117,6 +117,77 @@ describe("loadConfig — valid configurations", () => {
   });
 });
 
+describe("loadConfig — empty and whitespace-only values", () => {
+  it("treats an empty required RPC url as missing", () => {
+    const result = loadConfig({ NEXT_PUBLIC_SOROBAN_RPC_URL: "" }, true);
+
+    expect(result.ok).toBe(false);
+    expect(result.errors.join("\n")).toMatch(/NEXT_PUBLIC_SOROBAN_RPC_URL/);
+    expect(result.errors.join("\n")).toMatch(/missing|required/i);
+  });
+
+  it("treats a whitespace-only required RPC url as missing", () => {
+    const result = loadConfig({ NEXT_PUBLIC_SOROBAN_RPC_URL: "   " }, true);
+
+    expect(result.ok).toBe(false);
+    expect(result.errors.join("\n")).toMatch(/NEXT_PUBLIC_SOROBAN_RPC_URL/);
+  });
+
+  it("treats an empty required contract id as missing", () => {
+    const result = loadConfig({ NEXT_PUBLIC_CONTRACT_ID: "" }, true);
+
+    expect(result.ok).toBe(false);
+    expect(result.errors.join("\n")).toMatch(/NEXT_PUBLIC_CONTRACT_ID/);
+  });
+
+  it("treats a whitespace-only required contract id as missing", () => {
+    const result = loadConfig({ NEXT_PUBLIC_CONTRACT_ID: "   " }, true);
+
+    expect(result.ok).toBe(false);
+    expect(result.errors.join("\n")).toMatch(/NEXT_PUBLIC_CONTRACT_ID/);
+  });
+
+  it("falls back to the default network when set to an empty string", () => {
+    const result = loadConfig({ NEXT_PUBLIC_NETWORK: "" }, false);
+
+    expect(result.ok).toBe(true);
+    expect(result.env?.NEXT_PUBLIC_NETWORK).toBe("testnet");
+  });
+
+  it("falls back to the default network when set to whitespace", () => {
+    const result = loadConfig({ NEXT_PUBLIC_NETWORK: "   " }, false);
+
+    expect(result.ok).toBe(true);
+    expect(result.env?.NEXT_PUBLIC_NETWORK).toBe("testnet");
+  });
+
+  it("treats an empty optional site url as unset", () => {
+    const result = loadConfig({ NEXT_PUBLIC_SITE_URL: "" }, false);
+
+    expect(result.ok).toBe(true);
+    expect(result.env?.NEXT_PUBLIC_SITE_URL).toBeUndefined();
+  });
+
+  it("treats a whitespace-only optional site url as unset", () => {
+    const result = loadConfig({ NEXT_PUBLIC_SITE_URL: "   " }, false);
+
+    expect(result.ok).toBe(true);
+    expect(result.env?.NEXT_PUBLIC_SITE_URL).toBeUndefined();
+  });
+
+  it("still accepts a valid required RPC url", () => {
+    const result = loadConfig(
+      { NEXT_PUBLIC_SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org" },
+      true
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.env?.NEXT_PUBLIC_SOROBAN_RPC_URL).toBe(
+      "https://soroban-testnet.stellar.org"
+    );
+  });
+});
+
 describe("loadConfig — deliberately malformed configurations", () => {
   it("rejects a contract id that is not a C-address", () => {
     const result = loadConfig({ NEXT_PUBLIC_CONTRACT_ID: "not-a-contract" }, false);
