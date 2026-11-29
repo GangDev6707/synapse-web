@@ -28,6 +28,13 @@ export const TRANSPORT_FAILURE_THRESHOLD = 3;
 let transportWarningEmitted = false;
 
 /**
+ * Whether the current environment is local development.
+ */
+export function isDevelopment(): boolean {
+  return typeof process !== "undefined" && !!process.env && process.env.NODE_ENV === "development";
+}
+
+/**
  * Report an unhandled error to the telemetry provider.
  *
  * This is a no-op in local development. Only unhandled crashes should call

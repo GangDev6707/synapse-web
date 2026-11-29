@@ -13,6 +13,9 @@ export class SigningSessionExpiredError extends Error {
 
 const SESSION_EXPIRED_PATTERN = /session (has )?expired|session.*disconnected|relay (disconnected|closed)/i;
 
+export type SigningErrorCategory =
+  "user_rejected" | "wallet_not_connected" | "transport" | "stale" | "unknown";
+
 export interface SigningRequest<T = string> {
   id: string;
   label: string;
@@ -23,6 +26,8 @@ export interface SigningRequest<T = string> {
   status: SigningRequestStatus;
   result?: T;
   error?: string;
+  /** Classification of the failure, when the request failed. */
+  errorCategory?: SigningErrorCategory;
 }
 
 export interface SigningQueueState {
@@ -40,6 +45,47 @@ function nextId(): string {
   counter += 1;
   return `sign-${Date.now()}-${counter}`;
 }
+
+/**
+ * Error thrown when a signing request fails. Preserves the original error as
+ * `cause` and exposes a `category` so callers can distinguish user rejection
+ * from a disconnected wallet or a transport failure.
+ */
+export class SigningError extends Error {
+  readonly category: SigningErrorCategory;
+  readonly cause?: unknown;
+
+  constructor(category: SigningErrorCategory, message: string, cause?: unknown) {
+    super(message);
+    this.name = "SigningError";
+    this.category = category;
+    this.cause = cause;
+  }
+}
+
+const USER_REJECTED_RE =
+  /user (rejected|denied|cancell?ed)|rejected by (the )?user|request (was )?(rejected|denied)|declined by user|user cancel/i;
+const NOT_CONNECTED_RE =
+  /not connected|no (wallet|account) (connected|selected)|wallet (is )?not (connected|available)|disconnected|no active (wallet|account)|wallet not found/i;
+const TRANSPORT_RE =
+  /network|fetch|timeout|timed out|transport|connection (error|refused|reset)|failed to fetch|socket|offline|econn|5\d\d|gateway/i;
+const STALE_RE = /stale|expired|not found|invalid|tx_bad|timebound/i;
+
+function classifySigningError(message: string): SigningErrorCategory {
+  if (USER_REJECTED_RE.test(message)) return "user_rejected";
+  if (NOT_CONNECTED_RE.test(message)) return "wallet_not_connected";
+  if (TRANSPORT_RE.test(message)) return "transport";
+  if (STALE_RE.test(message)) return "stale";
+  return "unknown";
+}
+
+const CATEGORY_PREFIX: Record<SigningErrorCategory, string> = {
+  user_rejected: "Signature request was rejected by the user",
+  wallet_not_connected: "Wallet is not connected",
+  transport: "Could not reach the wallet/network",
+  stale: "Transaction is no longer valid and was skipped",
+  unknown: "Signing failed",
+};
 
 /**
  * App-wide FIFO queue that serializes every wallet-signature request so that
@@ -114,7 +160,11 @@ class SigningQueue {
       if (item.status === "pending") {
         item.status = "cancelled";
         item.error = "Cancelled by user";
-        this.settle(item, new Error("Signing request cancelled"));
+        item.errorCategory = "user_rejected";
+        this.settle(
+          item,
+          new SigningError("user_rejected", "Signing request cancelled")
+        );
       }
     }
     this.emit();
@@ -150,7 +200,11 @@ class SigningQueue {
           if (next.isStale?.()) {
             next.status = "stale";
             next.error = "Transaction is no longer valid and was skipped";
-            this.settle(next, new Error(next.error));
+            next.errorCategory = "stale";
+            this.settle(
+              next,
+              new SigningError("stale", next.error)
+            );
             this.emit();
             continue;
           }
