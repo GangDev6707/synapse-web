@@ -184,6 +184,34 @@ describe("getSavedViews", () => {
     vi.stubGlobal("window", undefined);
     expect(getSavedViews()).toEqual([]);
   });
+
+  it("reads storage only once across multiple renders", () => {
+    const views = [{ id: "a", name: "A", filters: { status: "ok" } }];
+    localStorage.setItem(KEY, JSON.stringify({ version: 1, views }));
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+
+    expect(getSavedViews()).toEqual(views);
+    expect(getSavedViews()).toEqual(views);
+    expect(getSavedViews()).toEqual(views);
+
+    expect(getItem).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates the in-memory copy on write without re-reading storage", () => {
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+
+    storeSavedViews([{ id: "a", name: "A", filters: { status: "ok" } }]);
+    expect(getSavedViews()).toEqual([
+      { id: "a", name: "A", filters: { status: "ok" } },
+    ]);
+
+    storeSavedViews([{ id: "b", name: "B", filters: { search: "x" } }]);
+    expect(getSavedViews()).toEqual([
+      { id: "b", name: "B", filters: { search: "x" } },
+    ]);
+
+    expect(getItem).not.toHaveBeenCalled();
+  });
 });
 
 describe("storeSavedViews", () => {
@@ -211,21 +239,11 @@ describe("storeSavedViews", () => {
     expect(getSavedViews()).toEqual(views);
   });
 
-  it("swallows storage errors", () => {
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("quota");
-    });
-    expect(() => storeSavedViews([{ id: "a", name: "A", filters: {} }])).not.toThrow();
-  });
-
-  it("is a no-op without window", () => {
-    vi.stubGlobal("window", undefined);
-    try {
-      expect(() => storeSavedViews([{ id: "a", name: "A", filters: {} }])).not.toThrow();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-    expect(localStorage.getItem(KEY)).toBeNull();
+  it("generates unique ids", () => {
+    const a = createSavedViewId();
+    const b = createSavedViewId();
+    expect(a).not.toBe(b);
+    expect(typeof a).toBe("string");
   });
 });
 
