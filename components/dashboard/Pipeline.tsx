@@ -17,12 +17,7 @@ const STAGES: { key: TxStatus; label: string; branch?: boolean }[] = [
 
 export function Pipeline({ txs }: PipelineProps) {
   const counts: Record<TxStatus, number> = { PENDING: 0, PROCESSING: 0, COMPLETED: 0, FAILED: 0 };
-  const list = Array.isArray(txs) ? txs : [];
-  list.forEach((t) => {
-    if (t && t.status in counts) {
-      counts[t.status]++;
-    }
-  });
+  txs.forEach((t) => counts[t.status]++);
 
   return (
     <Panel title="TRANSACTION LIFECYCLE">
