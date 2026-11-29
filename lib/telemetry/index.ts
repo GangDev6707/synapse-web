@@ -1,118 +1,31 @@
 /**
- * Thin client-side telemetry wrapper.
+ * Lightweight telemetry facade.
  *
- * The provider (e.g. Sentry's browser SDK) can be swapped without touching
- * call sites. Only the client-side SDK is used; there is no custom backend
- * endpoint.
- *
- * Privacy decisions (see PR rationale):
- * - Public wallet addresses are considered non-sensitive on-chain identifiers
- *   and are logged as-is to aid debugging. They are NOT private keys.
- * - Private keys, seed phrases, and raw signed transaction payloads are never
- *   reported. Any such fields are stripped before the event leaves the client.
+ * Telemetry must never break the app: every entry point is fire-and-forget and
+ * swallows its own failures. Transport rejections are counted and surfaced once
+ * (console warning in dev, a single Sentry breadcrumb in prod) so a misconfigured
+ * endpoint is noticeable without per-event spam.
  */
 
-export interface TelemetryContext {
-  /** Name of the tab where the error was caught. */
-  tabName?: string;
-  /** Whether a wallet was connected at the time of the error. */
-  walletConnected?: boolean;
-  /** Public wallet address (logged as-is; not a secret). */
-  walletAddress?: string;
-  /** Contract ID involved in the failing operation. */
-  contractId?: string;
-  /** Any additional non-sensitive context. */
-  [key: string]: unknown;
-}
-
-/**
- * Union of the metric names declared in `webVitals.ts` and `alertRules.ts`.
- *
- * Registering a new metric in those modules is the only way to add an event
- * name; see `lib/telemetry/README.md`. This keeps typos and undeclared
- * metrics from compiling.
- */
-export type TelemetryMetricName =
-  // Web vitals (see `webVitals.ts`)
-  | "web_vital_lcp"
-  | "web_vital_fid"
-  | "web_vital_cls"
-  | "web_vital_fcp"
-  | "web_vital_ttfb"
-  | "web_vital_inp"
-  // Alert rules (see `alertRules.ts`)
-  | "alert_triggered"
-  | "alert_resolved";
-
-/**
- * Keys that must never be reported. Matching is case-insensitive and
- * substring-based so variants like `privateKey`, `secret_key`, or
- * `signedXdr` are all caught.
- */
 const SENSITIVE_KEY_PATTERNS = [
   "privatekey",
-  "private_key",
-  "secretkey",
-  "secret_key",
-  "seedphrase",
-  "seed_phrase",
-  "mnemonic",
-  "password",
-  "passphrase",
+  "secret",
   "signedxdr",
-  "signed_xdr",
-  "signedtransaction",
-  "signed_transaction",
-  "rawtransaction",
-  "raw_transaction",
-  "signature",
+  "password",
   "auth",
   "token",
+  "mnemonic",
 ];
 
-function isSensitiveKey(key: string): boolean {
-  const normalized = key.toLowerCase();
-  return SENSITIVE_KEY_PATTERNS.some((pattern) => normalized.includes(pattern));
-}
+const MAX_SCRUB_DEPTH = 5;
 
-/**
- * Recursively strip sensitive fields from a context object before reporting.
- * Returns a new object; the input is not mutated.
- */
-export function scrubContext(context: Record<string, unknown>, depth = 0): Record<string, unknown> {
-  if (depth > 6) {
-    return {};
-  }
+/** Number of transport failures observed since the last reset. */
+export let transportFailureCount = 0;
 
-  const scrubbed: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(context)) {
-    if (isSensitiveKey(key)) {
-      continue;
-    }
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      scrubbed[key] = scrubContext(value as Record<string, unknown>, depth + 1);
-    } else {
-      scrubbed[key] = value;
-    }
-  }
-  return scrubbed;
-}
+/** Failures required before the one-shot warning is surfaced. */
+export const TRANSPORT_FAILURE_THRESHOLD = 3;
 
-/**
- * Whether telemetry should be emitted in the current environment.
- * No-ops in local development to avoid noise from dev machines.
- */
-export function isTelemetryEnabled(): boolean {
-  if (typeof process !== "undefined" && process.env) {
-    if (process.env.NODE_ENV === "development") {
-      return false;
-    }
-    if (process.env.NEXT_PUBLIC_TELEMETRY_DISABLED === "true") {
-      return false;
-    }
-  }
-  return true;
-}
+let transportWarningEmitted = false;
 
 /**
  * Report an unhandled error to the telemetry provider.
@@ -141,27 +54,30 @@ export function reportError(error: unknown, context: TelemetryContext = {}): voi
 }
 
 /**
- * Emit a named metric event to the telemetry provider.
+ * Report a web vitals metric to the telemetry provider.
  *
- * The event name is restricted to `TelemetryMetricName` so only metrics
- * declared in `webVitals.ts` / `alertRules.ts` can be emitted. Context is
- * scrubbed of sensitive fields before dispatch, and the call is a no-op in
- * local development.
+ * Kept in this module so the reporter can load it lazily via dynamic import,
+ * keeping alert rules and transport out of the initial bundle.
  */
-export function track(name: TelemetryMetricName, context: TelemetryContext = {}): void {
+export function reportWebVital(metric: {
+  name: string;
+  value: number;
+  rating?: string;
+  id?: string;
+}): void {
   if (!isTelemetryEnabled()) {
     return;
   }
 
-  const scrubbed = scrubContext(context as Record<string, unknown>);
+  const scrubbed = scrubContext(metric as unknown as Record<string, unknown>);
 
-  const metricProvider = getMetricProvider();
-  if (metricProvider) {
-    metricProvider(name, scrubbed);
+  const provider = getProvider();
+  if (provider) {
+    provider(metric, scrubbed);
     return;
   }
 
-  console.info("[telemetry] metric", name, scrubbed);
+  console.info("[telemetry] web vital", scrubbed);
 }
 
 type TelemetryProvider = (error: unknown, context: Record<string, unknown>) => void;
@@ -170,24 +86,107 @@ type MetricProvider = (name: TelemetryMetricName, context: Record<string, unknow
 let provider: TelemetryProvider | null = null;
 let metricProvider: MetricProvider | null = null;
 
+function isSensitiveKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return SENSITIVE_KEY_PATTERNS.some((pattern) => lower.includes(pattern));
+}
+
 /**
- * Register the underlying telemetry provider (e.g. a Sentry wrapper).
- * Keeps the SDK swappable without touching call sites.
+ * Recursively strips sensitive keys from a telemetry context object.
+ * Returns a new object; the input is never mutated.
  */
+export function scrubContext(
+  context: Record<string, unknown>,
+  depth = 0,
+): Record<string, unknown> {
+  if (depth >= MAX_SCRUB_DEPTH) return {};
+
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(context)) {
+    if (isSensitiveKey(key)) continue;
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      out[key] = scrubContext(value as Record<string, unknown>, depth + 1);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/** Whether telemetry reporting is enabled for the current environment. */
+export function isTelemetryEnabled(): boolean {
+  if (process.env.NODE_ENV === "development") return false;
+  return process.env.NEXT_PUBLIC_TELEMETRY_DISABLED !== "true";
+}
+
+/** Registers (or clears, with `null`) the telemetry transport. */
 export function setTelemetryProvider(next: TelemetryProvider | null): void {
   provider = next;
 }
 
-/**
- * Register the underlying metric provider (e.g. a Sentry metrics wrapper).
- * Keeps the SDK swappable without touching call sites.
- */
-export function setMetricProvider(next: MetricProvider | null): void {
-  metricProvider = next;
+/** Resets the transport failure counter and one-shot warning state. */
+export function resetTransportFailures(): void {
+  transportFailureCount = 0;
+  transportWarningEmitted = false;
 }
 
-function getProvider(): TelemetryProvider | null {
-  return provider;
+function surfaceTransportFailure(error: unknown): void {
+  transportFailureCount += 1;
+  if (transportWarningEmitted) return;
+  if (transportFailureCount < TRANSPORT_FAILURE_THRESHOLD) return;
+
+  transportWarningEmitted = true;
+
+  if (process.env.NODE_ENV === "development") {
+    console.warn(
+      `[telemetry] transport failed ${transportFailureCount} times; dropping events`,
+      error,
+    );
+    return;
+  }
+
+  // Production: emit a single Sentry breadcrumb rather than a full event.
+  try {
+    const sentry = (
+      globalThis as {
+        Sentry?: { addBreadcrumb?: (b: Record<string, unknown>) => void };
+      }
+    ).Sentry;
+    sentry?.addBreadcrumb?.({
+      category: "telemetry",
+      level: "warning",
+      message: `telemetry transport failed ${transportFailureCount} times`,
+    });
+  } catch {
+    // Never let telemetry reporting throw.
+  }
+}
+
+/**
+ * Reports an error to the registered transport. Fire-and-forget: never throws,
+ * even if the transport rejects or throws synchronously.
+ */
+export function reportError(
+  error: unknown,
+  context: Record<string, unknown> = {},
+): void {
+  if (!isTelemetryEnabled()) return;
+
+  const scrubbed = scrubContext(context);
+
+  if (!provider) {
+    console.error("[telemetry] unhandled error", error, scrubbed);
+    return;
+  }
+
+  try {
+    const result = provider(error, scrubbed);
+    if (result && typeof (result as Promise<void>).catch === "function") {
+      (result as Promise<void>).catch(surfaceTransportFailure);
+    }
+  } catch (err) {
+    surfaceTransportFailure(err);
+  }
 }
 
 function getMetricProvider(): MetricProvider | null {

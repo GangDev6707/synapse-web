@@ -10,10 +10,29 @@ import {
 } from "./kit";
 import type { WalletError, WalletErrorKind } from "./kit";
 import { appConfig } from "@/lib/config";
+import { SigningSessionExpiredError } from "./signingQueue";
 
-// Wallet types are canonically defined in `lib/wallet/kit.ts`; re-export them
-// here so existing consumers keep working while there is a single source.
-export type { WalletError, WalletErrorKind } from "./kit";
+/**
+ * Typed set of wallet connection failure modes. Each maps to distinct,
+ * actionable recovery copy in the connection-error UI.
+ */
+export type WalletErrorKind =
+  | "not-installed"
+  | "locked"
+  | "rejected"
+  | "wrong-network"
+  | "session-expired"
+  | "unknown";
+
+export interface WalletError {
+  kind: WalletErrorKind;
+  /** Human-readable, actionable message for the user. */
+  message: string;
+  /** Install page for the specific wallet, when kind is "not-installed". */
+  installUrl?: string;
+  /** Raw underlying error message, for diagnostics. */
+  raw?: string;
+}
 
 /**
  * Install pages for the wallets we support. Used to give the "not installed"
@@ -49,6 +68,9 @@ function detectWalletId(raw: string): string | null {
  * messages), so we normalize to a string and match on well-known signals.
  */
 export function classifyWalletError(err: unknown): WalletError {
+  if (err instanceof SigningSessionExpiredError) {
+    return { kind: "session-expired", message: err.message, raw: err.message };
+  }
   const raw =
     err instanceof Error
       ? err.message
