@@ -104,8 +104,20 @@ truth for local setups, CI, and the development container.
 ```bash
 nvm use        # reads .nvmrc
 npm install
+cp .env.example .env.local   # required — the app reads env vars at startup
 npm run dev
 ```
+
+`lib/config/env.ts` validates the environment on boot. Copying `.env.example` to
+`.env.local` provides the required variables:
+
+- **Required:** `NEXT_PUBLIC_CONTRACT_ID` — the deployed Soroban contract the app
+  reads from and writes to.
+- **Optional:** `NEXT_PUBLIC_SOROBAN_RPC_URL` — overrides the default Testnet RPC
+  endpoint.
+
+See [docs/getting-started.md](docs/getting-started.md) for the full variable
+reference and per-environment guidance.
 
 ### Container
 
