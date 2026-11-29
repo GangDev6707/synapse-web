@@ -27,10 +27,60 @@ export const TRANSPORT_FAILURE_THRESHOLD = 3;
 
 let transportWarningEmitted = false;
 
-export type TelemetryProvider = (
-  error: unknown,
-  context: Record<string, unknown>,
-) => void | Promise<void>;
+/**
+ * Report an unhandled error to the telemetry provider.
+ *
+ * This is a no-op in local development. Only unhandled crashes should call
+ * this; handled/expected errors are out of scope.
+ */
+export function reportError(error: unknown, context: TelemetryContext = {}): void {
+  if (!isTelemetryEnabled()) {
+    return;
+  }
+
+  const scrubbed = scrubContext(context as Record<string, unknown>);
+
+  // Provider-agnostic dispatch. When a browser SDK (e.g. Sentry) is wired up,
+  // it can be attached here without changing any call sites.
+  const provider = getProvider();
+  if (provider) {
+    provider(error, scrubbed);
+    return;
+  }
+
+  // Fallback: surface to the console so errors are not silently dropped when
+  // no provider is configured in a non-development environment.
+  console.error("[telemetry] unhandled error", error, scrubbed);
+}
+
+/**
+ * Report a web vitals metric to the telemetry provider.
+ *
+ * Kept in this module so the reporter can load it lazily via dynamic import,
+ * keeping alert rules and transport out of the initial bundle.
+ */
+export function reportWebVital(metric: {
+  name: string;
+  value: number;
+  rating?: string;
+  id?: string;
+}): void {
+  if (!isTelemetryEnabled()) {
+    return;
+  }
+
+  const scrubbed = scrubContext(metric as unknown as Record<string, unknown>);
+
+  const provider = getProvider();
+  if (provider) {
+    provider(metric, scrubbed);
+    return;
+  }
+
+  console.info("[telemetry] web vital", scrubbed);
+}
+
+type TelemetryProvider = (error: unknown, context: Record<string, unknown>) => void;
 
 let provider: TelemetryProvider | null = null;
 
