@@ -1,54 +1,96 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import React from "react";
+import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContractInfoPanel } from "./ContractInfoPanel";
 import type { ContractInfo } from "@/lib/types";
 
-const useLiveContractInfo = vi.fn();
-vi.mock("@/lib/soroban/useLiveContractInfo", () => ({
-  useLiveContractInfo: () => useLiveContractInfo(),
-}));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
-vi.mock("@/lib/wallet/WalletProvider", () => ({
-  useWallet: () => ({ address: null }),
-  WalletProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
-vi.mock("@/lib/soroban/SorobanProvider", () => ({
-  useSoroban: () => ({ contractId: null }),
-  SorobanProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
+const wallet = { address: null as string | null, network: "testnet", lastSubmittedAt: 0 };
+vi.mock("@/lib/wallet/WalletProvider", () => ({ useWallet: () => wallet }));
 
 const info: ContractInfo = {
   version: "1.2.3",
   network: "testnet",
-  address: "CABC",
+  address: "CCONTRACT",
   admin: "GADMIN",
   relay_signer: "GRELAY",
   health: "ok",
 };
 
+const fetchMock = vi.fn();
+
+function respond(status: number, body: unknown = {}) {
+  fetchMock.mockResolvedValue({ status, ok: status >= 200 && status < 300, json: async () => body });
+}
+
 describe("ContractInfoPanel", () => {
-  beforeEach(() => useLiveContractInfo.mockReturnValue(info));
+  beforeEach(() => {
+    wallet.address = null;
+    wallet.network = "testnet";
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
 
-  it("renders every contract field", () => {
-    render(<ContractInfoPanel />);
-    for (const value of Object.values(info)) {
-      expect(screen.getByText(value)).toBeInTheDocument();
-    }
-    expect(screen.getByText("Relay signer")).toBeInTheDocument();
+  it("renders every contract field and an idle balance without a wallet", () => {
+    render(<ContractInfoPanel info={info} />);
+    for (const v of Object.values(info)) expect(screen.getAllByText(v).length).toBeGreaterThan(0);
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("offers copy buttons for addresses only", () => {
-    render(<ContractInfoPanel />);
-    expect(screen.getByRole("button", { name: "Copy Contract" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy Admin" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy Relay signer" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(3);
+  it("loads the XLM balance and non-native assets from Horizon for the wallet's network", async () => {
+    wallet.address = "GWALLET";
+    wallet.network = "mainnet";
+    respond(200, {
+      balances: [
+        { asset_type: "native", balance: "25.5" },
+        { asset_type: "credit_alphanum4", asset_code: "USDC", balance: "10.0000000" },
+      ],
+    });
+    render(<ContractInfoPanel info={info} />);
+    expect(await screen.findByText(/25\.50 XLM/)).toBeInTheDocument();
+    expect(screen.getByText("USDC")).toBeInTheDocument();
+    expect(screen.getByText("10.0000000")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("https://horizon.stellar.org/accounts/GWALLET");
+    expect(screen.queryByText(/low balance/)).not.toBeInTheDocument();
   });
 
-  it("shows a placeholder and no copy button for empty fields", () => {
-    useLiveContractInfo.mockReturnValue({ ...info, admin: "", health: "" });
-    render(<ContractInfoPanel />);
-    expect(screen.getAllByText("—")).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "Copy Admin" })).toBeNull();
+  it("warns when the balance is below the fee threshold", async () => {
+    wallet.address = "GWALLET";
+    respond(200, { balances: [{ asset_type: "native", balance: "0.5" }] });
+    render(<ContractInfoPanel info={info} />);
+    expect(await screen.findByText(/low balance/)).toBeInTheDocument();
+  });
+
+  it("shows the unfunded state and friendbot tip on a 404", async () => {
+    wallet.address = "GWALLET";
+    respond(404);
+    render(<ContractInfoPanel info={info} />);
+    expect(await screen.findByText("account not funded")).toBeInTheDocument();
+    expect(screen.getByText(/fund it via friendbot/)).toBeInTheDocument();
+  });
+
+  it("shows Horizon HTTP errors", async () => {
+    wallet.address = "GWALLET";
+    respond(500);
+    render(<ContractInfoPanel info={info} />);
+    expect(await screen.findByText("error: Horizon responded 500")).toBeInTheDocument();
+  });
+
+  it("shows network failures", async () => {
+    wallet.address = "GWALLET";
+    fetchMock.mockRejectedValue(new Error("offline"));
+    render(<ContractInfoPanel info={info} />);
+    expect(await screen.findByText("error: offline")).toBeInTheDocument();
+  });
+
+  it("falls back to testnet Horizon for an unknown network", async () => {
+    wallet.address = "GWALLET";
+    wallet.network = "standalone";
+    respond(200, { balances: [] });
+    render(<ContractInfoPanel info={info} />);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("https://horizon-testnet.stellar.org/accounts/GWALLET")
+    );
   });
 });
