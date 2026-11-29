@@ -1,7 +1,17 @@
 import { StellarWalletsKit } from "./kit";
 
 export type SigningRequestStatus =
-  "pending" | "signing" | "signed" | "cancelled" | "stale" | "failed";
+  "pending" | "signing" | "signed" | "cancelled" | "stale" | "failed" | "expired";
+
+/** Rejection reason for a request whose wallet session expired mid-queue. */
+export class SigningSessionExpiredError extends Error {
+  constructor(message = "Wallet session expired. Reconnect your wallet and try again.") {
+    super(message);
+    this.name = "SigningSessionExpiredError";
+  }
+}
+
+const SESSION_EXPIRED_PATTERN = /session (has )?expired|session.*disconnected|relay (disconnected|closed)/i;
 
 export interface SigningRequest<T = string> {
   id: string;
@@ -56,6 +66,7 @@ class SigningQueue {
         i.status === "signed" ||
         i.status === "stale" ||
         i.status === "failed" ||
+        i.status === "expired" ||
         i.status === "cancelled"
     ).length;
     return {
@@ -152,11 +163,18 @@ class SigningQueue {
           next.result = signedTxXdr as unknown as string;
           this.settle(next);
         } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
+          // Guard against non-Error rejects (string, plain object, undefined).
+          const message = err instanceof Error ? err.message : String(err ?? "Unknown signer error");
           const stale = /stale|expired|not found|invalid|tx_bad|timebound/i.test(message);
           next.status = stale ? "stale" : "failed";
           next.error = stale ? "Transaction is no longer valid and was skipped" : message;
-          this.settle(next, new Error(next.error));
+          try {
+            this.settle(next, new Error(next.error));
+          } catch {
+            // settle should not throw, but guard so the queue loop always continues
+          }
+          this.emit();
+          continue;
         }
         this.emit();
       }
