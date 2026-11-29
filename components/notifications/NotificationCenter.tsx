@@ -1,57 +1,47 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { announce } from "@/lib/a11y/announce";
-import { useTranslations } from "@/lib/i18n/I18nProvider";
+import { useState } from "react";
+import { AMBER, BG1, BORDER, DIM, MONO } from "@/lib/constants";
 import { useNotifications } from "@/lib/notifications/NotificationStore";
-import { BG1, BORDER, DIM, MONO } from "@/lib/constants";
 import { NotificationItem } from "./NotificationItem";
 
 export function NotificationCenter() {
-  const t = useTranslations("Notifications");
   const { notifications, unreadCount, markAllRead, dismiss, clearAll } = useNotifications();
   const [open, setOpen] = useState(false);
-  // Seeded with the mount-time count so the initial render never announces.
-  const previousUnread = useRef(unreadCount);
-
-  useEffect(() => {
-    if (unreadCount > previousUnread.current) {
-      announce(unreadCount === 1 ? t("unreadOne") : t("unreadOther", { count: unreadCount }));
-    }
-    previousUnread.current = unreadCount;
-  }, [unreadCount, t]);
-
-  const toggle = () => {
-    if (!open) markAllRead();
-    setOpen(!open);
-  };
 
   return (
     <div style={{ position: "relative" }}>
       <button
-        type="button"
-        onClick={toggle}
+        onClick={() => setOpen((value) => !value)}
+        aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ""}`}
         aria-expanded={open}
-        style={{ background: "none", border: `1px solid ${BORDER}`, color: DIM, fontFamily: MONO, fontSize: 10, letterSpacing: "0.08em", padding: "4px 6px", cursor: "pointer" }}
+        style={{ background: "none", border: `1px solid ${BORDER}`, color: DIM, cursor: "pointer", fontFamily: MONO, fontSize: 10, padding: "4px 6px", position: "relative" }}
       >
-        {t("label")}
-        {unreadCount > 0 && ` (${unreadCount})`}
+        🔔
+        {unreadCount > 0 && (
+          <span data-testid="notification-badge" style={{ position: "absolute", top: -4, right: -4, minWidth: 14, height: 14, borderRadius: 7, background: AMBER, color: BG1, fontSize: 8, fontFamily: MONO, lineHeight: "14px", textAlign: "center" }}>
+            {unreadCount > 99 ? "99+" : unreadCount}
+          </span>
+        )}
       </button>
       {open && (
-        <div style={{ position: "absolute", right: 0, top: "100%", width: 300, maxHeight: 360, overflowY: "auto", background: BG1, border: `1px solid ${BORDER}`, zIndex: 50 }}>
+        <div role="region" aria-label="Notifications" style={{ position: "absolute", top: "100%", right: 0, width: 300, maxHeight: 360, overflowY: "auto", background: BG1, border: `1px solid ${BORDER}`, zIndex: 50 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 14px", borderBottom: `1px solid ${BORDER}` }}>
+            <button onClick={markAllRead} disabled={unreadCount === 0} style={{ background: "none", border: "none", color: DIM, cursor: "pointer", fontFamily: MONO, fontSize: 9 }}>
+              Mark all read
+            </button>
+            <button onClick={clearAll} disabled={notifications.length === 0} style={{ background: "none", border: "none", color: DIM, cursor: "pointer", fontFamily: MONO, fontSize: 9 }}>
+              Clear all
+            </button>
+          </div>
           {notifications.length === 0 ? (
-            <div style={{ padding: "10px 14px", fontSize: 10, color: DIM, fontFamily: MONO }}>{t("empty")}</div>
+            <div style={{ padding: "16px 14px", fontSize: 9, color: DIM, fontFamily: MONO }}>No notifications</div>
           ) : (
-            <>
-              <div role="list" aria-label={t("panelLabel")}>
-                {notifications.map((notification) => (
-                  <NotificationItem key={notification.id} notification={notification} onDismiss={dismiss} />
-                ))}
-              </div>
-              <button type="button" onClick={clearAll} style={{ width: "100%", background: "none", border: "none", color: DIM, fontFamily: MONO, fontSize: 9, letterSpacing: "0.08em", padding: "8px 14px", cursor: "pointer", textAlign: "right" }}>
-                {t("clear")}
-              </button>
-            </>
+            <div role="list">
+              {notifications.map((notification) => (
+                <NotificationItem key={notification.id} notification={notification} onDismiss={dismiss} />
+              ))}
+            </div>
           )}
         </div>
       )}
