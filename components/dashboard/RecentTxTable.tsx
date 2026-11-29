@@ -98,17 +98,10 @@ const RecentTxRow = memo(function RecentTxRow({ tx, onSelect }: RecentTxRowProps
 
 const RecentTxCard = memo(function RecentTxCard({ tx, onSelect }: RecentTxRowProps) {
   return (
-    <div
-      role="button"
-      tabIndex={0}
+    <button
+      type="button"
       onClick={() => onSelect(tx)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onSelect(tx);
-        }
-      }}
-      className="flex w-full flex-col gap-2 border-b p-3 text-left transition-colors hover:bg-white/5 cursor-pointer"
+      className="flex w-full flex-col gap-2 border-b p-3 text-left transition-colors hover:bg-white/5"
       style={{ borderColor: BORDER, background: "transparent" }}
     >
       <div className="flex items-center justify-between gap-2">
@@ -134,17 +127,16 @@ const RecentTxCard = memo(function RecentTxCard({ tx, onSelect }: RecentTxRowPro
           </span>
         </div>
       </div>
-    </div>
+    </button>
   );
 }, hasSameRenderedData);
 
 export function RecentTxTable({ txs, onSelect }: RecentTxTableProps) {
-  const safeTxs = Array.isArray(txs) ? txs : [];
   return (
     <Panel title="RECENT TRANSACTIONS">
       {/* Mobile (< 640px): card layout keeps every column's data accessible. */}
       <div className="flex flex-col sm:hidden">
-        {safeTxs.map((tx) => (
+        {txs.map((tx) => (
           <RecentTxCard key={tx.id} tx={tx} onSelect={onSelect} />
         ))}
       </div>
@@ -172,7 +164,7 @@ export function RecentTxTable({ txs, onSelect }: RecentTxTableProps) {
             </tr>
           </thead>
           <tbody>
-            {safeTxs.map((tx) => (
+            {txs.map((tx) => (
               <RecentTxRow key={tx.id} tx={tx} onSelect={onSelect} />
             ))}
           </tbody>
