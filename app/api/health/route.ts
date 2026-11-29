@@ -24,22 +24,70 @@ import { getHealth } from "@/lib/soroban/rpcHealth";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export async function GET() {
+const MAX_LIMIT = 100;
+const INTEGER = /^-?\d+$/;
+const NO_STORE = { "cache-control": "no-store, no-cache, must-revalidate" };
+
+/**
+ * Non-integers are rejected; out-of-range integers are clamped to page >= 1 and
+ * 1 <= limit <= MAX_LIMIT.
+ */
+function parsePagination(searchParams: URLSearchParams) {
+  const rawPage = searchParams.get("page") ?? "1";
+  const rawLimit = searchParams.get("limit") ?? String(MAX_LIMIT);
+  if (!INTEGER.test(rawPage) || !INTEGER.test(rawLimit)) {
+    return { error: "page and limit must be integers" } as const;
+  }
+  return {
+    page: Math.max(1, Number(rawPage)),
+    limit: Math.min(MAX_LIMIT, Math.max(1, Number(rawLimit))),
+  };
+}
+
+export async function GET(request?: Request) {
+  const pagination = parsePagination(
+    new URLSearchParams(request ? new URL(request.url).search : ""),
+  );
+  if ("error" in pagination) {
+    return NextResponse.json(
+      { error: pagination.error },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+  // shortcut: page/limit are validated and clamped but not applied, because the body has no list to page; apply them when a list is added.
+
   // If this line runs at all, the deployment is serving.
-  const rpc = await getHealth();
+  let rpcResult: Awaited<ReturnType<typeof getHealth>>;
+  try {
+    rpcResult = await getHealth();
+  } catch (probeError) {
+    // getHealth is designed to catch internally, but guard against unexpected throws
+    // so monitoring receives a machine-readable 503 body rather than an unstructured 500.
+    const message = probeError instanceof Error ? probeError.message : String(probeError);
+    return NextResponse.json(
+      {
+        status: "error",
+        app: { reachable: true },
+        rpc: { reachable: false, error: message },
+        checkedAt: new Date().toISOString(),
+      },
+      {
+        status: 503,
+        headers: { "cache-control": "no-store, no-cache, must-revalidate" },
+      }
+    );
+  }
 
   const body = {
-    status: rpc.reachable ? "ok" : "degraded",
+    status: rpcResult.reachable ? "ok" : "degraded",
     app: { reachable: true },
-    rpc,
+    rpc: rpcResult,
     checkedAt: new Date().toISOString(),
   };
 
   return NextResponse.json(body, {
     // 200 while the app is up even if the RPC is not: see the note above.
     status: 200,
-    headers: {
-      "cache-control": "no-store, no-cache, must-revalidate",
-    },
+    headers: NO_STORE,
   });
 }
