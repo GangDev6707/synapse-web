@@ -4,6 +4,7 @@ import {
   ConfigError,
   NETWORKS,
   PRODUCTION_REQUIRED_KEYS,
+  getConfig,
   isDeployment,
   loadConfig,
   readConfig,
@@ -24,6 +25,37 @@ const VALID_CONTRACT = `C${"A".repeat(55)}`;
 function invalidConfig(values: Record<string, unknown>): Record<string, string> {
   return values as Record<string, string>;
 }
+
+describe("getConfig — typed validated accessor", () => {
+  it("returns the validated config for a valid environment", () => {
+    const config = getConfig({
+      NEXT_PUBLIC_NETWORK: "testnet",
+      NEXT_PUBLIC_SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org",
+      NEXT_PUBLIC_CONTRACT_ID: VALID_CONTRACT,
+    });
+
+    expect(config.NEXT_PUBLIC_NETWORK).toBe("testnet");
+    expect(config.NEXT_PUBLIC_CONTRACT_ID).toBe(VALID_CONTRACT);
+  });
+
+  it("throws a ConfigError on a missing required variable", () => {
+    // A production build requires a contract id; omitting it must fail here
+    // rather than silently returning an undefined value to the caller.
+    expect(() =>
+      getConfig(
+        {
+          NEXT_PUBLIC_NETWORK: "testnet",
+          NEXT_PUBLIC_SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org",
+        },
+        true
+      )
+    ).toThrow(ConfigError);
+  });
+
+  it("throws a ConfigError on a malformed variable", () => {
+    expect(() => getConfig({ NEXT_PUBLIC_CONTRACT_ID: "not-a-contract" })).toThrow(ConfigError);
+  });
+});
 
 describe("loadConfig — valid configurations", () => {
   it("defaults to testnet when nothing is set", () => {

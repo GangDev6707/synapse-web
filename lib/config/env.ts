@@ -25,6 +25,10 @@ import { z } from "zod";
  * management is explicitly out of scope; if this app ever gains a server-side
  * secret, it needs a different mechanism, because a `NEXT_PUBLIC_` value is
  * not a place to put one.
+ *
+ * Public API (re-exported from `lib/config`): `NETWORKS`, `NetworkId`,
+ * `isNetworkId`, `Env`, `RawEnv`, `ConfigResult`, `loadConfig`, `isDeployment`.
+ * Everything else here is internal to the config layer.
  */
 
 /** Stellar contract id: a `C...` StrKey. */
@@ -247,15 +251,15 @@ export function loadConfig(raw: RawEnv, isProduction: boolean): ConfigResult {
     }
   }
 
-  // Requiredness is checked against the *normalised* values, so an empty or
-  // whitespace-only variable is reported as missing rather than silently
-  // accepted.
+  // Production requiredness. A key that is missing here is reported separately
+  // from shape errors so the caller can distinguish "this build is broken" from
+  // "this build is fine locally but not deployable".
   const missingForProduction: MissingKey[] = [];
   if (isProduction) {
     for (const key of PRODUCTION_REQUIRED_KEYS) {
-      if (!isSet((normalized as Record<string, unknown>)[key])) {
+      if (!env[key]) {
         missingForProduction.push(key);
-        errors.push(formatIssue(key, "is required in production but is not set"));
+        errors.push(formatIssue(key, "is required in production"));
       }
     }
   }
