@@ -13,10 +13,9 @@ import { getHealth } from "@/lib/soroban/rpcHealth";
  *   RPC provider outage is detected here rather than being reported as the
  *   dashboard being down.
  *
- * The two are reported independently in the body, and the status code reflects
- * the app only: a reachable app with a dead RPC is still a reachable app, and
- * monitoring the deployment's availability by proxying an upstream provider's
- * uptime would produce false "site is down" pages.
+ * The two are reported independently in the body (`app.reachable` vs
+ * `rpc.reachable`), and a failed or timed-out RPC probe returns 503 with
+ * `status: "degraded"` so status-code-based monitors alert on it.
  *
  * Never cached: a cached 200 would hide exactly the outage this exists to catch.
  */
