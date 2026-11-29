@@ -2,7 +2,8 @@
 
 **Community:** [public roadmap](https://github.com/orgs/Synapse-bridgez/projects) ·
 [recommended entry issues](docs/community/good-first-issues.md) ·
-[RFC process](docs/rfc-process.md)
+[RFC process](docs/rfc-process.md) ·
+[contributing guide](CONTRIBUTING.md)
 
 A Soroban transaction-lifecycle dashboard built with Next.js 16 and React 19.
 
@@ -148,11 +149,8 @@ npm run perf:record  # Append Lighthouse metrics to the committed history file
 npm run format       # Prettier (writes)
 npm run format:check # Prettier (CI check)
 npx tsc --noEmit     # Type-check without emitting
-```
-
-npm run release # Cut a release from conventional commits
-npm run release:dry # Report the version/notes without publishing
-
+npm run release      # Cut a release from conventional commits
+npm run release:dry  # Report the version/notes without publishing
 ```
 
 ### Releases
