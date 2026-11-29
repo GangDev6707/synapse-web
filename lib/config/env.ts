@@ -1,7 +1,5 @@
-import { z } from "zod";
-
 /**
- * Validated environment configuration.
+ * Centralised access to public environment values.
  *
  * Every `process.env` read in the app goes through here. The point is to fail
  * loudly at startup on a misconfiguration -- "the staging build is pointed at
@@ -31,41 +29,9 @@ import { z } from "zod";
  * Everything else here is internal to the config layer.
  */
 
-/** Stellar contract id: a `C...` StrKey. */
-const CONTRACT_ID_RE = /^C[0-9A-Z]{55}$/;
-
-/** Stellar public networks, with their canonical RPC endpoints. */
-export const NETWORKS = {
-  testnet: {
-    id: "testnet",
-    label: "Testnet",
-    passphrase: "Test SDF Network ; September 2015",
-    rpcUrl: "https://soroban-testnet.stellar.org",
-    explorer: "https://testnet.stellar.expert/explorer",
-  },
-  futurenet: {
-    id: "futurenet",
-    label: "Futurenet",
-    passphrase: "Test SDF Future Network ; October 2022",
-    rpcUrl: "https://rpc-futurenet.stellar.org",
-    explorer: "https://futurenet.stellar.expert/explorer",
-  },
-  local: {
-    id: "local",
-    label: "Local",
-    passphrase: "Local testnet",
-    rpcUrl: "http://localhost:8000",
-    explorer: "",
-  },
-} as const;
-
-export type NetworkId = keyof typeof NETWORKS;
-
 /**
- * Narrows an arbitrary string to a known network id.
- *
- * Used by the cross-validation pass, which runs over unvalidated input and so
- * cannot assume the value is already a `NetworkId`.
+ * Parse a boolean-ish env value. Anything other than an explicit truthy
+ * string is treated as `false`, so the default is always "off".
  */
 export function isNetworkId(value: unknown): value is NetworkId {
   return typeof value === "string" && Object.hasOwn(NETWORKS, value);
@@ -175,10 +141,10 @@ export interface ConfigResult {
 }
 
 /**
- * Keys a *deployed* instance must set.
+ * Opt-in flag for the development profiler overlay.
  *
- * Exported so the tests and the build-time check agree on the rule instead of
- * each restating it.
+ * Defaults to `false` so the overlay does not ship in every dev session;
+ * contributors enable it by setting `NEXT_PUBLIC_PROFILER_OVERLAY=true`.
  */
 export const PRODUCTION_REQUIRED_KEYS = [
   "NEXT_PUBLIC_CONTRACT_ID",
